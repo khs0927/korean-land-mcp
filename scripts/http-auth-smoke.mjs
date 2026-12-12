@@ -10,7 +10,13 @@ await new Promise((ok) => reserve.close(ok));
 const token = "http-smoke-only-32-characters-123456789";
 const base = `http://127.0.0.1:${port}`;
 const child = spawn(process.execPath, ["dist/server.js"], {
-  env: { ...process.env, PORT: String(port), MCP_TRANSPORT: "http", MCP_BEARER_TOKEN: token },
+  env: {
+    ...process.env,
+    PORT: String(port),
+    MCP_HOST: "127.0.0.1",
+    MCP_TRANSPORT: "http",
+    MCP_BEARER_TOKEN: token,
+  },
   stdio: ["ignore", "ignore", "pipe"],
 });
 let errors = "";
@@ -55,6 +61,29 @@ try {
   assert.equal((await post(rpc(1, "initialize", {}), "", "")).status, 401, "auth must be required");
   assert.equal((await post(rpc(1, "initialize", {}), "", "incorrect-token-long-long-long")).status, 401);
 
+  const nonInit = await post(rpc(1, "tools/list", {}), "");
+  assert.equal(nonInit.status, 400, "non-initialize without session must return 400");
+
+  const badJson = await fetch(base + "/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: "Bearer " + token,
+    },
+    body: "{not-json",
+    signal: AbortSignal.timeout(6000),
+  });
+  assert.equal(badJson.status, 400, "malformed JSON must return 400");
+  assert.match(badJson.headers.get("content-type") ?? "", /application\/json/);
+
+  const getRes = await fetch(base + "/mcp", {
+    method: "GET",
+    headers: { authorization: "Bearer " + token },
+    signal: AbortSignal.timeout(6000),
+  });
+  assert.equal(getRes.status, 405);
+  assert.equal(getRes.headers.get("allow"), "POST, DELETE");
+
   async function newSession() {
     const reply = await post(rpc(1, "initialize", {
       protocolVersion: "2025-06-18", capabilities: {},
@@ -84,7 +113,19 @@ try {
   const badSession = await post(rpc(2, "tools/list", {}), "nonexistent-session");
   assert.equal(badSession.status, 404);
 
-  console.log("HTTP MCP smoke OK: auth 401, 2 independent sessions, 9 tools, unknown session 404");
+  const del = await fetch(base + "/mcp", {
+    method: "DELETE",
+    headers: {
+      authorization: "Bearer " + token,
+      "mcp-session-id": first,
+    },
+    signal: AbortSignal.timeout(6000),
+  });
+  assert.ok(del.status >= 200 && del.status < 300, `DELETE /mcp expected 2xx, got ${del.status}`);
+  const afterDel = await post(rpc(3, "tools/list", {}), first);
+  assert.equal(afterDel.status, 404, "deleted session must return 404");
+
+  console.log("HTTP MCP smoke OK: auth 401, JSON 400, GET 405, 2 independent sessions, 9 tools, DELETE cleanup, unknown session 404");
 } finally {
   child.kill("SIGTERM");
 }

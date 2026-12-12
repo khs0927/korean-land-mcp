@@ -50,8 +50,14 @@ function getDomain(): string {
   return dom;
 }
 
-const CACHE_TTL_MS = Math.max(0, parseInt(process.env.VWORLD_CACHE_TTL_SEC ?? "600", 10) || 600) * 1000;
-const CACHE_MAX_ENTRIES = Math.max(100, parseInt(process.env.VWORLD_CACHE_MAX ?? "2000", 10) || 2000);
+export function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+const CACHE_TTL_MS = parseNonNegativeInt(process.env.VWORLD_CACHE_TTL_SEC, 600) * 1000;
+const CACHE_MAX_ENTRIES = Math.max(100, parseNonNegativeInt(process.env.VWORLD_CACHE_MAX, 2000));
 
 interface CacheEntry<T> {
   value: T;
@@ -255,10 +261,28 @@ export async function getFeatures(opts: FeatureQueryOptions): Promise<VWorldFeat
   const doRequest = () =>
     axios.get(`${vworldBase()}/data`, { params, timeout: 10_000, validateStatus: () => true });
 
-  let res = await doRequest();
-  for (let attempt = 0; attempt < BACKOFF_MS.length && res.status >= 500 && res.status < 600; attempt++) {
+  let res: Awaited<ReturnType<typeof doRequest>> | undefined;
+  let lastNetworkError: unknown;
+  for (let attempt = 0; attempt <= BACKOFF_MS.length; attempt++) {
+    try {
+      res = await doRequest();
+      lastNetworkError = undefined;
+      if (res.status < 500 || res.status >= 600 || attempt === BACKOFF_MS.length) {
+        break;
+      }
+    } catch (err) {
+      lastNetworkError = err;
+      if (attempt === BACKOFF_MS.length) {
+        break;
+      }
+    }
     await new Promise((r) => setTimeout(r, BACKOFF_MS[attempt]));
-    res = await doRequest();
+  }
+
+  if (lastNetworkError || !res) {
+    breakerRecordFailure(opts.layer);
+    const msg = lastNetworkError instanceof Error ? lastNetworkError.message : String(lastNetworkError);
+    throw new VWorldError(`Network error on layer ${opts.layer}: ${msg}`, "NETWORK_ERROR");
   }
 
   if (res.status >= 400) {

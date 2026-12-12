@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isPnu, vworldBase } from "../src/lib/vworld.js";
+import { isPnu, parseNonNegativeInt, vworldBase } from "../src/lib/vworld.js";
 
 describe("isPnu", () => {
   it("accepts 19-digit string", () => {
@@ -25,6 +25,23 @@ describe("isPnu", () => {
 
   it("rejects empty string", () => {
     expect(isPnu("")).toBe(false);
+  });
+});
+
+describe("parseNonNegativeInt", () => {
+  it("preserves explicit zero instead of falling back", () => {
+    expect(parseNonNegativeInt("0", 600)).toBe(0);
+  });
+
+  it("falls back for undefined, empty, negative, or non-numeric values", () => {
+    expect(parseNonNegativeInt(undefined, 600)).toBe(600);
+    expect(parseNonNegativeInt("", 600)).toBe(600);
+    expect(parseNonNegativeInt("-5", 600)).toBe(600);
+    expect(parseNonNegativeInt("abc", 600)).toBe(600);
+  });
+
+  it("parses valid positive integers", () => {
+    expect(parseNonNegativeInt("120", 600)).toBe(120);
   });
 });
 
